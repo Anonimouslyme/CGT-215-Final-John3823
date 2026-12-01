@@ -1,3 +1,2 @@
-# CGT-215-Lab-08-John3823
-This program simulates a simplified version of duck hunt where ducks spawn on the left side of the screen and move to the right, the player has five shots on the fifth shot the game ends you are presented with your score
-The path for the images is images/ so long as you store the images folder with the cpp file it should reference them correctly, also used my own retro pixel font!
+# CGT-215-Final-John3823
+This program is a two player game of Pong based off the 1972 arcade version with a couple new features. One, scoring is now first to 3 instead of 11 and a game is now best of 5. Two, there are now power ups, whoever loses can pick a power up after each round. Power ups stack, this means if you pick the same one multiple times it will still work.
