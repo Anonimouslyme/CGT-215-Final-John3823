@@ -7,246 +7,545 @@
 #include <vector>
 
 using namespace std;
-using namespace sf;
-using namespace sfp;
 
-const float KB_SPEED = 0.2;
+// Window dimensions
+const int WINDOW_WIDTH = 800;
+const int WINDOW_HEIGHT = 600;
 
-void LoadTex(Texture& tex, string filename) {
-    if (!tex.loadFromFile(filename)) {
-        cout << "Could not load " << filename << endl;
-    }
-}
+// Paddle settings
+const float PADDLE_WIDTH = 15.0f;
+const float PADDLE_HEIGHT = 100.0f;
+const float PADDLE_SPEED = 6.0f;
 
-//function that spawns a balloon on the left side of the screen and moves it to the right
-void SpawnBalloon(World& world, vector<PhysicsSprite*>& balloons,
-    Texture& balloonTex) {
+// Ball settings
+const float BALL_SIZE = 15.0f;
+const float BALL_SPEED = 5.0f;
 
-    PhysicsSprite* balloon = new PhysicsSprite();
+// Match settings
+const int POINTS_TO_WIN = 3;
+const int MATCHES_TO_WIN = 3;
 
-    balloon->setTexture(balloonTex);
+// Game states
+enum GameState
+{
+    Playing,
+    PowerUpSelection,
+    GameOver
+};
 
-    //sets height for balloon to spawn at
-    balloon->setCenter(Vector2f(0, 300));
+// Power-up types
+enum PowerUp
+{
+    FasterBall,
+    SmallerBall,
+    BiggerPaddle
+};
 
-    // Move to the right
-    balloon->setVelocity(Vector2f(0.15, 0));
+// Stores the power-ups each player has collected
+struct PlayerUpgrades
+{
+    int biggerPaddle = 0;
+};
 
-    world.AddPhysicsBody(*balloon);
-
-    balloons.push_back(balloon);
-}
-
+// --------------------------------------------------
+// MAIN FUNCTION
+// --------------------------------------------------
 
 int main()
 {
-   
-	// create window
-    RenderWindow window(VideoMode(800, 600), "Balloon Buster");
-    World world(Vector2f(0, 0));
-    int score(0);
-    int arrows(5);
-    bool gameOver(false);
-    bool spaceReleased(false);
+    // Create the game window
+    sf::RenderWindow window(
+        sf::VideoMode(WINDOW_WIDTH, WINDOW_HEIGHT),
+        "Pong - Power Up Edition"
+    );
 
-	//create crossbow
-    PhysicsSprite& crossBow = *new PhysicsSprite();
-    Texture cbowTex;
-    LoadTex(cbowTex, "images/crossbow.png");
-    crossBow.setTexture(cbowTex);
-    Vector2f sz = crossBow.getSize();
-    crossBow.setCenter(Vector2f(400,
-        600 - (sz.y / 2)));
+    window.setFramerateLimit(60);
 
-    //create balloons
-    vector<PhysicsSprite*> balloons;
+    // --------------------------------------------------
+    // CREATE PADDLES
+    // --------------------------------------------------
 
-    Texture balloonTex;
-    LoadTex(balloonTex, "images/bird.png");
+    sf::RectangleShape player1Paddle(
+        sf::Vector2f(PADDLE_WIDTH, PADDLE_HEIGHT)
+    );
 
-	//create balloon life timer
-    Clock balloonClock;
+    sf::RectangleShape player2Paddle(
+        sf::Vector2f(PADDLE_WIDTH, PADDLE_HEIGHT)
+    );
 
-    //create arrow
-    PhysicsSprite arrow;
-    Texture arrowTex;
-    LoadTex(arrowTex, "images/arrow.png");
-    arrow.setTexture(arrowTex);
-    bool drawingArrow(false);
+    player1Paddle.setFillColor(sf::Color::White);
+    player2Paddle.setFillColor(sf::Color::White);
 
-    PhysicsRectangle top;
-    top.setSize(Vector2f(800, 10));
-    top.setCenter(Vector2f(400, 5));
-    top.setStatic(true);
-    world.AddPhysicsBody(top);
+    // Position paddles on opposite sides
+    player1Paddle.setPosition(30, WINDOW_HEIGHT / 2 - PADDLE_HEIGHT / 2);
+    player2Paddle.setPosition(
+        WINDOW_WIDTH - 30 - PADDLE_WIDTH,
+        WINDOW_HEIGHT / 2 - PADDLE_HEIGHT / 2
+    );
 
+    // --------------------------------------------------
+    // CREATE BALL
+    // --------------------------------------------------
 
+    sf::CircleShape ball(BALL_SIZE / 2);
 
-    top.onCollision = [&drawingArrow, &world, &arrow]
-    (PhysicsBodyCollisionResult result) {
-        drawingArrow = false;
-        world.RemovePhysicsBody(arrow);
+    ball.setFillColor(sf::Color::White);
+
+    // --------------------------------------------------
+    // GAME VARIABLES
+    // --------------------------------------------------
+
+    int player1Score = 0;
+    int player2Score = 0;
+
+    int player1Matches = 0;
+    int player2Matches = 0;
+
+    // Number of times the ball speed and size upgrades
+    // have been selected.
+    int ballSpeedUpgrades = 0;
+    int ballShrinkUpgrades = 0;
+
+    // Number of paddle upgrades for each player
+    PlayerUpgrades player1Upgrades;
+    PlayerUpgrades player2Upgrades;
+
+    // The player who lost the previous match
+    int losingPlayer = 0;
+
+    // Current game state
+    GameState gameState = Playing;
+
+    // Ball movement
+    float ballVelocityX = BALL_SPEED;
+    float ballVelocityY = BALL_SPEED;
+
+    // --------------------------------------------------
+    // HELPER FUNCTION: RESET BALL
+    // --------------------------------------------------
+
+    auto resetBall = [&]()
+        {
+            ball.setRadius(
+                max(2.0f, BALL_SIZE / 2 - ballShrinkUpgrades * 1.5f)
+            );
+
+            // Recenter the ball
+            ball.setPosition(
+                WINDOW_WIDTH / 2 - ball.getRadius(),
+                WINDOW_HEIGHT / 2 - ball.getRadius()
+            );
+
+            // Calculate current ball speed using upgrades
+            float currentSpeed = BALL_SPEED + ballSpeedUpgrades * 1.5f;
+
+            // Alternate the direction after each point
+            if (player1Score + player2Score == 0)
+            {
+                ballVelocityX = currentSpeed;
+            }
+
+            ballVelocityY = currentSpeed;
+
+            // Alternate horizontal direction
+            if (rand() % 2 == 0)
+            {
+                ballVelocityX = currentSpeed;
+            }
+            else
+            {
+                ballVelocityX = -currentSpeed;
+            }
+
+            // Randomize vertical direction
+            if (rand() % 2 == 0)
+            {
+                ballVelocityY = currentSpeed;
+            }
+            else
+            {
+                ballVelocityY = -currentSpeed;
+            }
         };
 
-    Text scoreText;
-    Font font;
-    if (!font.loadFromFile("images/Allcaps-Regular.ttf")) {
-        cout << "Couldn't load font Allcaps-Regular.ttf" << endl;
-        exit(1);
-    }
-    scoreText.setFont(font);
-    scoreText.setCharacterSize(25);
-    scoreText.setFillColor(Color::White);
-    scoreText.setPosition(650, 10);
-    scoreText.setString("Score: 0");
+    // --------------------------------------------------
+    // HELPER FUNCTION: UPDATE PADDLE SIZE
+    // --------------------------------------------------
 
-    Text arrowCountText;
-    arrowCountText.setFont(font);
+    auto updatePaddleSizes = [&]()
+        {
+            float p1Height =
+                PADDLE_HEIGHT + player1Upgrades.biggerPaddle * 20.0f;
 
-    arrowCountText.setCharacterSize(25);
-    arrowCountText.setFillColor(Color::White);
-    arrowCountText.setPosition(10, 10);
+            float p2Height =
+                PADDLE_HEIGHT + player2Upgrades.biggerPaddle * 20.0f;
 
-    Clock clock;
-    Time lastTime(clock.getElapsedTime());
-    Time currentTime(lastTime);
+            player1Paddle.setSize(
+                sf::Vector2f(PADDLE_WIDTH, p1Height)
+            );
 
-    while (true) {
-        currentTime = clock.getElapsedTime();
-        Time deltaTime = currentTime - lastTime;
-        long deltaMS = deltaTime.asMilliseconds();
-        if (deltaMS > 5) {
-            lastTime = currentTime;
-            // Check if game is over
-            if (gameOver) {
+            player2Paddle.setSize(
+                sf::Vector2f(PADDLE_WIDTH, p2Height)
+            );
+        };
 
-                if (!Keyboard::isKeyPressed(Keyboard::Space)) {
-                    spaceReleased = true;
-                }
+    // --------------------------------------------------
+    // HELPER FUNCTION: RESET MATCH
+    // --------------------------------------------------
 
-                if (spaceReleased && Keyboard::isKeyPressed(Keyboard::Space)) {
-                    window.close();
-                    return 0;
-                }
+    auto resetMatch = [&]()
+        {
+            player1Score = 0;
+            player2Score = 0;
 
-                continue;
+            // Reset paddle positions
+            player1Paddle.setPosition(
+                30,
+                WINDOW_HEIGHT / 2 - player1Paddle.getSize().y / 2
+            );
+
+            player2Paddle.setPosition(
+                WINDOW_WIDTH - 30 - PADDLE_WIDTH,
+                WINDOW_HEIGHT / 2 - player2Paddle.getSize().y / 2
+            );
+
+            resetBall();
+        };
+
+    // Start the first match
+    updatePaddleSizes();
+    resetMatch();
+
+    // --------------------------------------------------
+    // MAIN GAME LOOP
+    // --------------------------------------------------
+
+    while (window.isOpen())
+    {
+        sf::Event event;
+
+        // Handle window events and power-up selection
+        while (window.pollEvent(event))
+        {
+            if (event.type == sf::Event::Closed)
+            {
+                window.close();
             }
 
-            world.UpdatePhysics(deltaMS);
+            // Only accept number keys during power-up selection
+            if (gameState == PowerUpSelection &&
+                event.type == sf::Event::KeyPressed)
+            {
+                int selectedPowerUp = -1;
 
-            if (drawingArrow) {
-                for (int i = 0; i < balloons.size(); i++) {
+                if (event.key.code == sf::Keyboard::Num1)
+                    selectedPowerUp = 1;
 
-                    if (arrow.getGlobalBounds().intersects(
-                        balloons[i]->getGlobalBounds())) {
+                if (event.key.code == sf::Keyboard::Num2)
+                    selectedPowerUp = 2;
 
-                        world.RemovePhysicsBody(arrow);
-                        drawingArrow = false;
+                if (event.key.code == sf::Keyboard::Num3)
+                    selectedPowerUp = 3;
 
-                        world.RemovePhysicsBody(*balloons[i]);
-
-                        delete balloons[i];
-
-                        balloons.erase(balloons.begin() + i);
-
-                        score++;
-
-                        break;
+                // Apply the selected power-up
+                if (selectedPowerUp != -1)
+                {
+                    if (selectedPowerUp == 1)
+                    {
+                        // Faster ball affects both players
+                        ballSpeedUpgrades++;
                     }
+
+                    else if (selectedPowerUp == 2)
+                    {
+                        // Smaller ball affects both players
+                        ballShrinkUpgrades++;
+                    }
+
+                    else if (selectedPowerUp == 3)
+                    {
+                        // Bigger paddle affects the player
+                        // who selected the power-up.
+                        if (losingPlayer == 1)
+                        {
+                            player1Upgrades.biggerPaddle++;
+                        }
+                        else
+                        {
+                            player2Upgrades.biggerPaddle++;
+                        }
+                    }
+
+                    // Update paddle sizes after upgrades
+                    updatePaddleSizes();
+
+                    // Start the next match
+                    resetMatch();
+
+                    gameState = Playing;
+                }
+            }
+        }
+
+        // --------------------------------------------------
+        // PLAYER MOVEMENT
+        // --------------------------------------------------
+
+        if (gameState == Playing)
+        {
+            // Player 1 controls: W and S
+            if (sf::Keyboard::isKeyPressed(sf::Keyboard::W))
+            {
+                player1Paddle.move(0, -PADDLE_SPEED);
+            }
+
+            if (sf::Keyboard::isKeyPressed(sf::Keyboard::S))
+            {
+                player1Paddle.move(0, PADDLE_SPEED);
+            }
+
+            // Player 2 controls: Up and Down arrows
+            if (sf::Keyboard::isKeyPressed(sf::Keyboard::Up))
+            {
+                player2Paddle.move(0, -PADDLE_SPEED);
+            }
+
+            if (sf::Keyboard::isKeyPressed(sf::Keyboard::Down))
+            {
+                player2Paddle.move(0, PADDLE_SPEED);
+            }
+
+            // Keep paddles inside the window
+            if (player1Paddle.getPosition().y < 0)
+            {
+                player1Paddle.setPosition(
+                    30, 0
+                );
+            }
+
+            if (player1Paddle.getPosition().y +
+                player1Paddle.getSize().y > WINDOW_HEIGHT)
+            {
+                player1Paddle.setPosition(
+                    30,
+                    WINDOW_HEIGHT - player1Paddle.getSize().y
+                );
+            }
+
+            if (player2Paddle.getPosition().y < 0)
+            {
+                player2Paddle.setPosition(
+                    WINDOW_WIDTH - 30 - PADDLE_WIDTH, 0
+                );
+            }
+
+            if (player2Paddle.getPosition().y +
+                player2Paddle.getSize().y > WINDOW_HEIGHT)
+            {
+                player2Paddle.setPosition(
+                    WINDOW_WIDTH - 30 - PADDLE_WIDTH,
+                    WINDOW_HEIGHT - player2Paddle.getSize().y
+                );
+            }
+
+            // --------------------------------------------------
+            // BALL MOVEMENT
+            // --------------------------------------------------
+
+            ball.move(ballVelocityX, ballVelocityY);
+
+            // Bounce off top and bottom walls
+            if (ball.getPosition().y <= 0)
+            {
+                ballVelocityY = abs(ballVelocityY);
+            }
+
+            if (ball.getPosition().y +
+                ball.getGlobalBounds().height >= WINDOW_HEIGHT)
+            {
+                ballVelocityY = -abs(ballVelocityY);
+            }
+
+            // --------------------------------------------------
+            // PADDLE COLLISIONS
+            // --------------------------------------------------
+
+            if (ball.getGlobalBounds().intersects(
+                player1Paddle.getGlobalBounds()))
+            {
+                ballVelocityX = abs(ballVelocityX);
+            }
+
+            if (ball.getGlobalBounds().intersects(
+                player2Paddle.getGlobalBounds()))
+            {
+                ballVelocityX = -abs(ballVelocityX);
+            }
+
+            // --------------------------------------------------
+            // SCORING
+            // --------------------------------------------------
+
+            // Player 2 scores when ball goes past player 1
+            if (ball.getPosition().x + ball.getGlobalBounds().width < 0)
+            {
+                player2Score++;
+                resetBall();
+            }
+
+            // Player 1 scores when ball goes past player 2
+            if (ball.getPosition().x > WINDOW_WIDTH)
+            {
+                player1Score++;
+                resetBall();
+            }
+
+            // --------------------------------------------------
+            // CHECK IF MATCH IS OVER
+            // --------------------------------------------------
+
+            if (player1Score >= POINTS_TO_WIN)
+            {
+                player1Matches++;
+
+                if (player1Matches >= MATCHES_TO_WIN)
+                {
+                    gameState = GameOver;
+                }
+                else
+                {
+                    losingPlayer = 2;
+                    gameState = PowerUpSelection;
                 }
             }
 
-            for (int i = 0; i < balloons.size(); i++) {
+            else if (player2Score >= POINTS_TO_WIN)
+            {
+                player2Matches++;
 
-                if (balloons[i]->getCenter().x > 850) {
-
-                    world.RemovePhysicsBody(*balloons[i]);
-
-                    delete balloons[i];
-
-                    balloons.erase(balloons.begin() + i);
-
-                    i--;
+                if (player2Matches >= MATCHES_TO_WIN)
+                {
+                    gameState = GameOver;
+                }
+                else
+                {
+                    losingPlayer = 1;
+                    gameState = PowerUpSelection;
                 }
             }
+        }
 
-            if (balloonClock.getElapsedTime().asSeconds() > 2) {
-                SpawnBalloon(world, balloons, balloonTex);
-                balloonClock.restart();
-            }
+        // --------------------------------------------------
+        // DRAW EVERYTHING
+        // --------------------------------------------------
 
-            if (Keyboard::isKeyPressed(Keyboard::Space) &&
-                !drawingArrow && arrows > 0 && !gameOver) {
+        window.clear(sf::Color::Black);
 
-                drawingArrow = true;
-                arrows--;
+        // Draw center dividing line
+        sf::RectangleShape centerLine(
+            sf::Vector2f(3, WINDOW_HEIGHT)
+        );
 
-                arrow.setCenter(crossBow.getCenter());
-                arrow.setVelocity(Vector2f(0, -1));
-                world.AddPhysicsBody(arrow);
+        centerLine.setPosition(
+            WINDOW_WIDTH / 2 - 1.5f, 0
+        );
 
-                if (arrows == 0) {
-                    gameOver = true;
-                }
-            }
+        centerLine.setFillColor(sf::Color(100, 100, 100));
 
-            window.clear();
+        window.draw(centerLine);
 
-            if (gameOver) {
+        // Draw paddles and ball
+        window.draw(player1Paddle);
+        window.draw(player2Paddle);
 
-                Text gameOverText;
-                gameOverText.setFont(font);
-                gameOverText.setCharacterSize(50);
-                gameOverText.setFillColor(Color::White);
-                gameOverText.setString("GAME OVER");
+        if (gameState == Playing)
+        {
+            window.draw(ball);
+        }
 
-                FloatRect textBounds = gameOverText.getGlobalBounds();
+        // --------------------------------------------------
+        // DISPLAY SCORE AND MATCHES
+        // --------------------------------------------------
 
-                gameOverText.setPosition(
-                    400 - textBounds.width / 2,
-                    250 - textBounds.height / 2
+        // NOTE:
+        // A font file named arial.ttf must be in your
+        // project's working directory.
+
+        static sf::Font font;
+        static bool fontLoaded = font.loadFromFile("arial.ttf");
+
+        if (fontLoaded)
+        {
+            sf::Text scoreText;
+            scoreText.setFont(font);
+            scoreText.setCharacterSize(30);
+            scoreText.setFillColor(sf::Color::White);
+
+            scoreText.setString(
+                to_string(player1Score) + "     " +
+                to_string(player2Score)
+            );
+
+            scoreText.setPosition(
+                WINDOW_WIDTH / 2 - 65, 20
+            );
+
+            window.draw(scoreText);
+
+            sf::Text matchText;
+            matchText.setFont(font);
+            matchText.setCharacterSize(20);
+            matchText.setFillColor(sf::Color::White);
+
+            matchText.setString(
+                "Matches: " + to_string(player1Matches) +
+                " - " + to_string(player2Matches)
+            );
+
+            matchText.setPosition(
+                WINDOW_WIDTH / 2 - 85, 65
+            );
+
+            window.draw(matchText);
+
+            // --------------------------------------------------
+            // POWER-UP SELECTION SCREEN
+            // --------------------------------------------------
+
+            if (gameState == PowerUpSelection)
+            {
+                sf::Text selectionText;
+                selectionText.setFont(font);
+                selectionText.setCharacterSize(25);
+                selectionText.setFillColor(sf::Color::Yellow);
+
+                selectionText.setString(
+                    "Player " + to_string(losingPlayer) +
+                    " lost! Choose a Power-Up:\n\n"
+                    "1 - Faster Ball\n"
+                    "2 - Smaller Ball\n"
+                    "3 - Bigger Paddle\n\n"
+                    "Press 1, 2, or 3"
                 );
 
-                window.draw(gameOverText);
+                selectionText.setPosition(180, 180);
 
-                Text finalScoreText;
-                finalScoreText.setFont(font);
-                finalScoreText.setCharacterSize(25);
-                finalScoreText.setFillColor(Color::White);
-                finalScoreText.setString("Final Score: " + to_string(score));
-
-                finalScoreText.setPosition(310, 330);
-
-                window.draw(finalScoreText);
-
+                window.draw(selectionText);
             }
-            else {
-
-                // Draw score
-                scoreText.setString("Score: " + to_string(score));
-                window.draw(scoreText);
-
-                // Draw balloons
-                for (int i = 0; i < balloons.size(); i++) {
-                    window.draw(*balloons[i]);
-                }
-
-                // Draw arrow
-                if (drawingArrow) {
-                    window.draw(arrow);
-                }
-
-                // Draw crossbow
-                window.draw(crossBow);
-
-                // Draw remaining arrows
-                arrowCountText.setString("Arrows: " + to_string(arrows));
-                window.draw(arrowCountText);
-            }
-
-            window.display();
         }
+
+        // --------------------------------------------------
+        // GAME OVER
+        // --------------------------------------------------
+
+        if (gameState == GameOver)
+        {
+            // Close the program when a player wins
+            window.close();
+        }
+
+        window.display();
     }
 
-    while (true);
+    return 0;
 }
