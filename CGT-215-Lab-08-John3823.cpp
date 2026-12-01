@@ -465,10 +465,6 @@ int main()
         // DISPLAY SCORE AND MATCHES
         // --------------------------------------------------
 
-        // NOTE:
-        // A font file named arial.ttf must be in your
-        // project's working directory.
-
         static sf::Font font;
         static bool fontLoaded = font.loadFromFile("arial.ttf");
 
