@@ -1,8 +1,14 @@
 
+
 #include <iostream>
 #include <SFML/Graphics.hpp>
+#include <SFML/Audio.hpp>
 #include <SFPhysics.h>
 #include <vector>
+#include <algorithm>
+#include <cstdlib>
+#include <ctime>
+#include <cmath>
 
 using namespace std;
 
@@ -39,25 +45,64 @@ enum PowerUp
     BiggerPaddle
 };
 
-// Stores the power-ups each player has collected
+// Player upgrades
 struct PlayerUpgrades
 {
     int biggerPaddle = 0;
 };
 
-// --------------------------------------------------
-// MAIN FUNCTION
-// --------------------------------------------------
-
 int main()
 {
-    // Create the game window
+    srand(static_cast<unsigned int>(time(nullptr)));
+
+    // --------------------------------------------------
+    // CREATE GAME WINDOW
+    // --------------------------------------------------
+
     sf::RenderWindow window(
         sf::VideoMode(WINDOW_WIDTH, WINDOW_HEIGHT),
         "Pong - Power Up Edition"
     );
 
     window.setFramerateLimit(60);
+
+    // --------------------------------------------------
+    // LOAD SOUND EFFECTS
+    // --------------------------------------------------
+
+    sf::SoundBuffer wallBuffer;
+    sf::SoundBuffer paddleBuffer;
+    sf::SoundBuffer goalBuffer;
+
+    if (!wallBuffer.loadFromFile("Wall.wav"))
+    {
+        cout << "Error loading Wall.wav!" << endl;
+        return 1;
+    }
+
+    if (!paddleBuffer.loadFromFile("Paddle.wav"))
+    {
+        cout << "Error loading Paddle.wav!" << endl;
+        return 1;
+    }
+
+    if (!goalBuffer.loadFromFile("Goal.wav"))
+    {
+        cout << "Error loading Goal.wav!" << endl;
+        return 1;
+    }
+
+    sf::Sound wallSound;
+    sf::Sound paddleSound;
+    sf::Sound goalSound;
+
+    wallSound.setBuffer(wallBuffer);
+    paddleSound.setBuffer(paddleBuffer);
+    goalSound.setBuffer(goalBuffer);
+
+    wallSound.setVolume(60);
+    paddleSound.setVolume(60);
+    goalSound.setVolume(80);
 
     // --------------------------------------------------
     // CREATE PADDLES
@@ -74,8 +119,11 @@ int main()
     player1Paddle.setFillColor(sf::Color::White);
     player2Paddle.setFillColor(sf::Color::White);
 
-    // Position paddles on opposite sides
-    player1Paddle.setPosition(30, WINDOW_HEIGHT / 2 - PADDLE_HEIGHT / 2);
+    player1Paddle.setPosition(
+        30,
+        WINDOW_HEIGHT / 2 - PADDLE_HEIGHT / 2
+    );
+
     player2Paddle.setPosition(
         WINDOW_WIDTH - 30 - PADDLE_WIDTH,
         WINDOW_HEIGHT / 2 - PADDLE_HEIGHT / 2
@@ -99,27 +147,25 @@ int main()
     int player1Matches = 0;
     int player2Matches = 0;
 
-    // Number of times the ball speed and size upgrades
-    // have been selected.
     int ballSpeedUpgrades = 0;
     int ballShrinkUpgrades = 0;
 
-    // Number of paddle upgrades for each player
     PlayerUpgrades player1Upgrades;
     PlayerUpgrades player2Upgrades;
 
-    // The player who lost the previous match
     int losingPlayer = 0;
 
-    // Current game state
     GameState gameState = Playing;
 
-    // Ball movement
     float ballVelocityX = BALL_SPEED;
     float ballVelocityY = BALL_SPEED;
 
+    // Track paddle collisions
+    bool player1WasColliding = false;
+    bool player2WasColliding = false;
+
     // --------------------------------------------------
-    // HELPER FUNCTION: RESET BALL
+    // RESET BALL
     // --------------------------------------------------
 
     auto resetBall = [&]()
@@ -128,24 +174,14 @@ int main()
                 max(2.0f, BALL_SIZE / 2 - ballShrinkUpgrades * 1.5f)
             );
 
-            // Recenter the ball
             ball.setPosition(
                 WINDOW_WIDTH / 2 - ball.getRadius(),
                 WINDOW_HEIGHT / 2 - ball.getRadius()
             );
 
-            // Calculate current ball speed using upgrades
-            float currentSpeed = BALL_SPEED + ballSpeedUpgrades * 1.5f;
+            float currentSpeed =
+                BALL_SPEED + ballSpeedUpgrades * 1.5f;
 
-            // Alternate the direction after each point
-            if (player1Score + player2Score == 0)
-            {
-                ballVelocityX = currentSpeed;
-            }
-
-            ballVelocityY = currentSpeed;
-
-            // Alternate horizontal direction
             if (rand() % 2 == 0)
             {
                 ballVelocityX = currentSpeed;
@@ -155,7 +191,6 @@ int main()
                 ballVelocityX = -currentSpeed;
             }
 
-            // Randomize vertical direction
             if (rand() % 2 == 0)
             {
                 ballVelocityY = currentSpeed;
@@ -164,10 +199,14 @@ int main()
             {
                 ballVelocityY = -currentSpeed;
             }
+
+            // Reset collision tracking
+            player1WasColliding = false;
+            player2WasColliding = false;
         };
 
     // --------------------------------------------------
-    // HELPER FUNCTION: UPDATE PADDLE SIZE
+    // UPDATE PADDLE SIZES
     // --------------------------------------------------
 
     auto updatePaddleSizes = [&]()
@@ -188,7 +227,7 @@ int main()
         };
 
     // --------------------------------------------------
-    // HELPER FUNCTION: RESET MATCH
+    // RESET MATCH
     // --------------------------------------------------
 
     auto resetMatch = [&]()
@@ -196,7 +235,6 @@ int main()
             player1Score = 0;
             player2Score = 0;
 
-            // Reset paddle positions
             player1Paddle.setPosition(
                 30,
                 WINDOW_HEIGHT / 2 - player1Paddle.getSize().y / 2
@@ -210,7 +248,6 @@ int main()
             resetBall();
         };
 
-    // Start the first match
     updatePaddleSizes();
     resetMatch();
 
@@ -222,7 +259,7 @@ int main()
     {
         sf::Event event;
 
-        // Handle window events and power-up selection
+        // Handle events
         while (window.pollEvent(event))
         {
             if (event.type == sf::Event::Closed)
@@ -230,7 +267,7 @@ int main()
                 window.close();
             }
 
-            // Only accept number keys during power-up selection
+            // Power-up selection
             if (gameState == PowerUpSelection &&
                 event.type == sf::Event::KeyPressed)
             {
@@ -245,25 +282,18 @@ int main()
                 if (event.key.code == sf::Keyboard::Num3)
                     selectedPowerUp = 3;
 
-                // Apply the selected power-up
                 if (selectedPowerUp != -1)
                 {
                     if (selectedPowerUp == 1)
                     {
-                        // Faster ball affects both players
                         ballSpeedUpgrades++;
                     }
-
                     else if (selectedPowerUp == 2)
                     {
-                        // Smaller ball affects both players
                         ballShrinkUpgrades++;
                     }
-
                     else if (selectedPowerUp == 3)
                     {
-                        // Bigger paddle affects the player
-                        // who selected the power-up.
                         if (losingPlayer == 1)
                         {
                             player1Upgrades.biggerPaddle++;
@@ -274,10 +304,7 @@ int main()
                         }
                     }
 
-                    // Update paddle sizes after upgrades
                     updatePaddleSizes();
-
-                    // Start the next match
                     resetMatch();
 
                     gameState = Playing;
@@ -291,7 +318,7 @@ int main()
 
         if (gameState == Playing)
         {
-            // Player 1 controls: W and S
+            // Player 1: W and S
             if (sf::Keyboard::isKeyPressed(sf::Keyboard::W))
             {
                 player1Paddle.move(0, -PADDLE_SPEED);
@@ -302,7 +329,7 @@ int main()
                 player1Paddle.move(0, PADDLE_SPEED);
             }
 
-            // Player 2 controls: Up and Down arrows
+            // Player 2: Up and Down
             if (sf::Keyboard::isKeyPressed(sf::Keyboard::Up))
             {
                 player2Paddle.move(0, -PADDLE_SPEED);
@@ -313,12 +340,10 @@ int main()
                 player2Paddle.move(0, PADDLE_SPEED);
             }
 
-            // Keep paddles inside the window
+            // Keep paddles inside window
             if (player1Paddle.getPosition().y < 0)
             {
-                player1Paddle.setPosition(
-                    30, 0
-                );
+                player1Paddle.setPosition(30, 0);
             }
 
             if (player1Paddle.getPosition().y +
@@ -352,54 +377,79 @@ int main()
 
             ball.move(ballVelocityX, ballVelocityY);
 
-            // Bounce off top and bottom walls
+            // --------------------------------------------------
+            // WALL COLLISIONS
+            // --------------------------------------------------
+
             if (ball.getPosition().y <= 0)
             {
                 ballVelocityY = abs(ballVelocityY);
+                wallSound.play();
             }
 
             if (ball.getPosition().y +
                 ball.getGlobalBounds().height >= WINDOW_HEIGHT)
             {
                 ballVelocityY = -abs(ballVelocityY);
+                wallSound.play();
             }
 
             // --------------------------------------------------
             // PADDLE COLLISIONS
             // --------------------------------------------------
 
-            if (ball.getGlobalBounds().intersects(
-                player1Paddle.getGlobalBounds()))
+            bool player1Collision =
+                ball.getGlobalBounds().intersects(
+                    player1Paddle.getGlobalBounds()
+                );
+
+            bool player2Collision =
+                ball.getGlobalBounds().intersects(
+                    player2Paddle.getGlobalBounds()
+                );
+
+            if (player1Collision && !player1WasColliding)
             {
                 ballVelocityX = abs(ballVelocityX);
+                paddleSound.play();
             }
 
-            if (ball.getGlobalBounds().intersects(
-                player2Paddle.getGlobalBounds()))
+            if (player2Collision && !player2WasColliding)
             {
                 ballVelocityX = -abs(ballVelocityX);
+                paddleSound.play();
             }
+
+            player1WasColliding = player1Collision;
+            player2WasColliding = player2Collision;
 
             // --------------------------------------------------
             // SCORING
             // --------------------------------------------------
 
-            // Player 2 scores when ball goes past player 1
-            if (ball.getPosition().x + ball.getGlobalBounds().width < 0)
+            // Player 2 scores
+            if (ball.getPosition().x +
+                ball.getGlobalBounds().width < 0)
             {
                 player2Score++;
+
+                goalSound.play();
+
                 resetBall();
             }
 
-            // Player 1 scores when ball goes past player 2
+            // Player 1 scores
             if (ball.getPosition().x > WINDOW_WIDTH)
             {
                 player1Score++;
+
+                goalSound.play();
+
                 resetBall();
             }
 
             // --------------------------------------------------
-            // CHECK IF MATCH IS OVER
+            // CHECK MATCH WINNER
             // --------------------------------------------------
 
             if (player1Score >= POINTS_TO_WIN)
@@ -416,7 +466,6 @@ int main()
                     gameState = PowerUpSelection;
                 }
             }
-
             else if (player2Score >= POINTS_TO_WIN)
             {
                 player2Matches++;
@@ -439,7 +488,7 @@ int main()
 
         window.clear(sf::Color::Black);
 
-        // Draw center dividing line
+        // Center dividing line
         sf::RectangleShape centerLine(
             sf::Vector2f(3, WINDOW_HEIGHT)
         );
@@ -448,11 +497,13 @@ int main()
             WINDOW_WIDTH / 2 - 1.5f, 0
         );
 
-        centerLine.setFillColor(sf::Color(100, 100, 100));
+        centerLine.setFillColor(
+            sf::Color(100, 100, 100)
+        );
 
         window.draw(centerLine);
 
-        // Draw paddles and ball
+        // Draw paddles
         window.draw(player1Paddle);
         window.draw(player2Paddle);
 
@@ -462,15 +513,17 @@ int main()
         }
 
         // --------------------------------------------------
-        // DISPLAY SCORE AND MATCHES
+        // SCORE AND MATCH DISPLAY
         // --------------------------------------------------
 
         static sf::Font font;
-        static bool fontLoaded = font.loadFromFile("arial.ttf");
+        static bool fontLoaded =
+            font.loadFromFile("arial.ttf");
 
         if (fontLoaded)
         {
             sf::Text scoreText;
+
             scoreText.setFont(font);
             scoreText.setCharacterSize(30);
             scoreText.setFillColor(sf::Color::White);
@@ -487,6 +540,7 @@ int main()
             window.draw(scoreText);
 
             sf::Text matchText;
+
             matchText.setFont(font);
             matchText.setCharacterSize(20);
             matchText.setFillColor(sf::Color::White);
@@ -509,6 +563,7 @@ int main()
             if (gameState == PowerUpSelection)
             {
                 sf::Text selectionText;
+
                 selectionText.setFont(font);
                 selectionText.setCharacterSize(25);
                 selectionText.setFillColor(sf::Color::Yellow);
@@ -534,7 +589,6 @@ int main()
 
         if (gameState == GameOver)
         {
-            // Close the program when a player wins
             window.close();
         }
 
